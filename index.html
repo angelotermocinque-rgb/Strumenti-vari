@@ -2399,7 +2399,22 @@ img.pz{cursor:zoom-in!important}
                             </button>
                         </div>
                     </div>
-                    <div class="doc-box" id="box-12" data-name="Modello 12 - Mandato irrevocabile all'incasso" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event, 12)">
+                                        <div class="doc-box" id="box-19" data-name="Documento di reddito" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event, 19)">
+                        <button class="remove-doc" onclick="clearDocBox(event, 19)" title="Svuota box"><i class="fa-solid fa-xmark"></i></button>
+                        <h4><i class="fa-solid fa-file-invoice"></i> Documento di reddito</h4>
+                        <p>Trascina file o clicca</p>
+                        <input type="file" accept="image/*,application/pdf" multiple="" onchange="handleDocFile(event, 19)">
+                        <div class="file-list" id="list-19"></div>
+                        <div class="box-actions">
+                            <button type="button" class="btn-box-action" onclick="event.stopPropagation(); triggerBoxFilePick(19)" title="Aggiungi altri file">
+                                <i class="fa-solid fa-plus"></i> Aggiungi
+                            </button>
+                            <button type="button" class="btn-box-action" onclick="event.stopPropagation(); openReorderModal(19)" title="Anteprima / ruota pagine">
+                                <i class="fa-solid fa-eye"></i> Anteprima
+                            </button>
+                        </div>
+                    </div>
+<div class="doc-box" id="box-12" data-name="Modello 12 - Mandato irrevocabile all'incasso" ondragover="handleDragOver(event)" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event, 12)">
                         <button class="remove-doc" onclick="clearDocBox(event, 12)" title="Svuota box"><i class="fa-solid fa-xmark"></i></button>
                         <h4><i class="fa-solid fa-hand-holding-dollar"></i> Modello 12 - Mandato irrevocabile all'incasso</h4>
                         <p>Trascina file o clicca</p>
@@ -3015,6 +3030,7 @@ img.pz{cursor:zoom-in!important}
             { id: 9, name: "Busta paga", icon: "fa-money-bill-wave", desc: "Trascina file o clicca", folder: "09_FINANZIAMENTO" },
             { id: 10, name: "Cedolino pensione", icon: "fa-receipt", desc: "Trascina file o clicca", folder: "09_FINANZIAMENTO" },
             { id: 11, name: "Dichiarazione dei redditi", icon: "fa-file-invoice-dollar", desc: "Trascina file o clicca", folder: "09_FINANZIAMENTO" },
+            { id: 19, name: "Documento di reddito", icon: "fa-file-invoice", desc: "Trascina file o clicca", folder: "09_FINANZIAMENTO" },
             { id: 12, name: "Modello 12 - Mandato irrevocabile all'incasso", icon: "fa-hand-holding-dollar", desc: "Trascina file o clicca", folder: "02_DDC" },
             { id: 13, name: "Modulo affidamento Conto termico 3.0", icon: "fa-solar-panel", desc: "Trascina file o clicca", folder: "02_DDC" },
             { id: 14, name: "Visura catastale", icon: "fa-map-location-dot", desc: "Trascina file o clicca", folder: "02_DDC" },
@@ -3032,8 +3048,8 @@ img.pz{cursor:zoom-in!important}
         }
 
         // Box che, se c'è finanziamento, vanno in 09_FINANZIAMENTO
-        const FINANZIAMENTO_BOX_IDS = new Set([5, 6, 7, 8, 9, 10, 11]);
-        // 5 identità, 6 tessera, 7 dati fin, 8 consegna, 9 busta, 10 cedolino, 11 redditi
+        const FINANZIAMENTO_BOX_IDS = new Set([5, 6, 7, 8, 9, 10, 11, 19]);
+        // 5 identità, 6 tessera, 7 dati fin, 8 consegna, 9 busta, 10 cedolino, 11 redditi, 19 documento di reddito
 
         function getDocFolder(boxId) {
             const id = Number(boxId);
@@ -4430,12 +4446,14 @@ img.pz{cursor:zoom-in!important}
         }
 
         /**
-         * Pattern dei tipi documento (usati sia per match box sia per togliere il suffisso dal nome cliente).
-         * Ordine: più lunghi / specifici prima.
+         * Pattern tipi documento. Ordine: più specifici prima.
+         * box 19 = Documento di reddito (casella dedicata, NON Dichiarazione dei redditi)
          */
         const DOC_TYPE_PATTERNS = [
-            { re: /\bdocumento\s+di\s+reddito\b/, box: 11 },
-            { re: /\bdocumenti?\s+reddito\b/, box: 11 },
+            // Documento di reddito → box 19 dedicato
+            { re: /\bdocumento\s+di\s+reddito\b/, box: 19 },
+            { re: /\bdocumenti?\s+reddito\b/, box: 19 },
+            // Dichiarazione dei redditi (730/unico) resta box 11
             { re: /\bdichiarazione\s+(dei\s+)?redditi?\b/, box: 11 },
             { re: /\bmodello\s+730\b/, box: 11 },
             { re: /\bmodello\s+unico\b/, box: 11 },
@@ -4455,6 +4473,7 @@ img.pz{cursor:zoom-in!important}
             { re: /\brichiesta\s+dati\b/, box: 7 },
             { re: /\brichiesta\s+finanzi/, box: 7 },
             { re: /\bfinanziamento\b/, box: 7 },
+            // anagrafica prima di privacy nelle regole (stesso box 1, ma priorità ordine file)
             { re: /\banagrafica\b/, box: 1 },
             { re: /\bprivacy\b/, box: 1 },
             { re: /\binformativa\b/, box: 1 },
@@ -4479,7 +4498,6 @@ img.pz{cursor:zoom-in!important}
             { re: /\benergia\s+elettr/, box: 15 },
             { re: /\bbolletta\s+gas\b/, box: 16 },
             { re: /\bcud\b/, box: 17 },
-            // suffissi generici fronte/retro (solo per strip nome, non per match)
             { re: /\b(fronte|retro)\b/, box: null },
         ];
 
@@ -4492,55 +4510,65 @@ img.pz{cursor:zoom-in!important}
         }
 
         /**
-         * Estrae il nome cliente dal filename.
-         * Es: "De_Martino_Santina_Dichiarazione_IVA.pdf" → "DE MARTINO SANTINA"
-         * Toglie i pattern tipo-documento e le parole fronte/retro/accettato.
+         * Punteggio ordine file nello stesso box:
+         * - anagrafica prima di privacy/informativa/consensi
+         * - fronte prima di retro
+         * - poi ordine alfabetico
          */
+        function fileOrderScore(fileName) {
+            const n = normalizeFileName(fileName);
+            let score = 1000;
+            // anagrafica (più basso = prima)
+            if (/\banagrafica\b/.test(n)) score -= 200;
+            if (/\bprivacy\b/.test(n) || /\binformativa\b/.test(n) || /\bconsensi?\b/.test(n)) score += 50;
+            // fronte prima di retro
+            if (/\bfronte\b/.test(n)) score -= 100;
+            if (/\bretro\b/.test(n)) score += 100;
+            return score;
+        }
+
+        function sortFilesSmart(files) {
+            return files.slice().sort((a, b) => {
+                const sa = fileOrderScore(a.name);
+                const sb = fileOrderScore(b.name);
+                if (sa !== sb) return sa - sb;
+                return (a.name || '').localeCompare(b.name || '', 'it', { numeric: true });
+            });
+        }
+
         function extractClientNameFromFileName(fileName) {
             let s = normalizeFileName(fileName);
-            // togli tutti i pattern documento
             for (const p of DOC_TYPE_PATTERNS) {
                 s = s.replace(p.re, ' ');
             }
-            // togli parole residue comuni non-nome
             s = s.replace(/\b(fronte|retro|accettato|firmato|scan|copia|pdf|jpg|jpeg|png|doc|documento|modulo|file)\b/g, ' ');
             s = s.replace(/\s+/g, ' ').trim();
             if (!s || s.length < 2) return null;
-            // tutto maiuscolo
             return s.toUpperCase();
         }
 
-        /** Compila #archiveClientName se vuoto o se forzato, partendo dai nomi file */
         function autoFillClientName(files) {
             const input = document.getElementById('archiveClientName');
             if (!input) return null;
-
-            // non sovrascrivere se l'utente ha già scritto qualcosa di diverso
             const current = (input.value || '').trim();
-
             const candidates = [];
             for (const f of files) {
                 const name = extractClientNameFromFileName(f.name);
                 if (name) candidates.push(name);
             }
             if (!candidates.length) return null;
-
-            // scegli il più frequente (o il più lungo in caso di parità)
             const freq = {};
             for (const c of candidates) freq[c] = (freq[c] || 0) + 1;
-            let best = candidates[0];
-            let bestScore = 0;
+            let best = candidates[0], bestScore = 0;
             for (const [c, n] of Object.entries(freq)) {
                 const score = n * 1000 + c.length;
                 if (score > bestScore) { bestScore = score; best = c; }
             }
-
             if (!current) {
                 input.value = best;
                 if (typeof updateArchivePathPreview === 'function') updateArchivePathPreview();
                 return best;
             }
-            // se già valorizzato, non toccare
             return null;
         }
 
@@ -4551,11 +4579,9 @@ img.pz{cursor:zoom-in!important}
             const zip = await JSZip.loadAsync(file);
             const extracted = [];
             const tasks = [];
-
             zip.forEach((relativePath, zipEntry) => {
                 if (zipEntry.dir) return;
                 if (relativePath.includes('__MACOSX') || relativePath.split('/').pop().startsWith('.')) return;
-
                 const baseName = relativePath.split('/').pop() || relativePath;
                 tasks.push(
                     zipEntry.async('blob').then(blob => {
@@ -4571,18 +4597,12 @@ img.pz{cursor:zoom-in!important}
                     })
                 );
             });
-
             await Promise.all(tasks);
             extracted.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'it', { numeric: true }));
             return extracted;
         }
 
-        /**
-         * Smistamento intelligente + auto-compilazione nome cliente.
-         * File non riconosciuti → anteprima/assegnazione manuale.
-         */
         async function smartAssignFromFiles(files) {
-            // 1) Nome cliente automatico (MAIUSCOLO)
             const filledName = autoFillClientName(files);
 
             const matched = {};
@@ -4598,9 +4618,11 @@ img.pz{cursor:zoom-in!important}
                 }
             }
 
+            // Ordina file in ogni box: anagrafica→privacy, fronte→retro
             const matchedIds = Object.keys(matched);
             for (const id of matchedIds) {
-                processFiles(matched[id], parseInt(id, 10), false);
+                const sorted = sortFilesSmart(matched[id]);
+                processFiles(sorted, parseInt(id, 10), false);
             }
 
             if (matchedIds.length > 0) {
@@ -4656,7 +4678,6 @@ img.pz{cursor:zoom-in!important}
         async function routeImportedFiles(files) {
             if (!files || !files.length) return;
 
-            // Un solo file ZIP → estrai e smista in modo intelligente
             if (files.length === 1 && isZipFile(files[0])) {
                 try {
                     const extracted = await extractUsableFromZip(files[0]);
