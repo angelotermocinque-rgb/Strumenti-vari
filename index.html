@@ -2175,9 +2175,9 @@ img.pz{cursor:zoom-in!important}
                 <h4><i class="fa-solid fa-cloud-arrow-up" style="color: var(--accent-orange);"></i> Importa documenti</h4>
                 <p>Trascina qui un <strong>PDF multi-pagina</strong>, <strong>più foto</strong>, un <strong>archivio ZIP</strong> oppure <strong>file singoli</strong></p>
                 <div class="import-hint">
-                    <span><i class="fa-solid fa-layer-group" style="color:var(--accent-orange);"></i> PDF multi-pagina, più foto o ZIP → anteprima e smistamento</span>
+                    <span><i class="fa-solid fa-layer-group" style="color:var(--accent-orange);"></i> PDF multi-pagina o più foto → anteprima e smistamento</span>
+                    <span><i class="fa-solid fa-file-zipper" style="color:var(--accent-orange);"></i> ZIP → smistamento automatico + nome cliente</span>
                     <span><i class="fa-solid fa-file" style="color:var(--accent-cyan);"></i> File singolo → scegli il box</span>
-                    <span><i class="fa-solid fa-file-zipper" style="color:var(--accent-orange);"></i> ZIP con PDF/immagini → estrae e mostra come pagine</span>
                 </div>
                 <input type="file" id="unifiedImportInput" accept="image/*,application/pdf,.zip,application/zip,application/x-zip-compressed" multiple="" onchange="handleUnifiedSelect(event)">
             </div>
@@ -4418,10 +4418,132 @@ img.pz{cursor:zoom-in!important}
             return /\.(rar|7z|tar|gz|tgz|bz2|xz)$/i.test(n);
         }
 
+        /** Normalizza nome file: minuscolo, _ → spazio, senza accenti, senza estensione */
+        function normalizeFileName(name) {
+            if (!name) return '';
+            let s = name.toLowerCase();
+            s = s.replace(/\.[a-z0-9]{2,5}$/i, '');
+            s = s.replace(/[_\-]+/g, ' ');
+            s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            s = s.replace(/\s+/g, ' ').trim();
+            return s;
+        }
+
         /**
-         * Estrae da un file ZIP tutti i PDF e le immagini utilizzabili
-         * (anche in sottocartelle). Ignora __MACOSX e file nascosti.
+         * Pattern dei tipi documento (usati sia per match box sia per togliere il suffisso dal nome cliente).
+         * Ordine: più lunghi / specifici prima.
          */
+        const DOC_TYPE_PATTERNS = [
+            { re: /\bdocumento\s+di\s+reddito\b/, box: 11 },
+            { re: /\bdocumenti?\s+reddito\b/, box: 11 },
+            { re: /\bdichiarazione\s+(dei\s+)?redditi?\b/, box: 11 },
+            { re: /\bmodello\s+730\b/, box: 11 },
+            { re: /\bmodello\s+unico\b/, box: 11 },
+            { re: /\bdichiarazione\s+iva\b/, box: 3 },
+            { re: /\biva\s+agevolata\b/, box: 3 },
+            { re: /\bdichiarazioneiva\b/, box: 3 },
+            { re: /\btessera\s+sanitaria\b/, box: 6 },
+            { re: /\btessera\s+sanit\b/, box: 6 },
+            { re: /\bts\s+(fronte|retro)\b/, box: 6 },
+            { re: /\bdocumento\s+d\s*identit/, box: 5 },
+            { re: /\bdocumento\s+di\s+identit/, box: 5 },
+            { re: /\bcarta\s+d\s*identit/, box: 5 },
+            { re: /\bcarta\s+di\s+identit/, box: 5 },
+            { re: /\bidentit[a]?\s+(fronte|retro)\b/, box: 5 },
+            { re: /\bcie\b/, box: 5 },
+            { re: /\bpreventivo\b/, box: 2 },
+            { re: /\brichiesta\s+dati\b/, box: 7 },
+            { re: /\brichiesta\s+finanzi/, box: 7 },
+            { re: /\bfinanziamento\b/, box: 7 },
+            { re: /\banagrafica\b/, box: 1 },
+            { re: /\bprivacy\b/, box: 1 },
+            { re: /\binformativa\b/, box: 1 },
+            { re: /\bconsensi?\b/, box: 1 },
+            { re: /\bconsenso\b/, box: 1 },
+            { re: /\benea\b/, box: 4 },
+            { re: /\bmodulo\s+di\s+consegna\b/, box: 8 },
+            { re: /\bconsegna\b/, box: 8 },
+            { re: /\bbusta\s+paga\b/, box: 9 },
+            { re: /\bbustapaga\b/, box: 9 },
+            { re: /\bcedolino\b/, box: 10 },
+            { re: /\bpensione\b/, box: 10 },
+            { re: /\bmodello\s+12\b/, box: 12 },
+            { re: /\bmandato\s+irrevocabile\b/, box: 12 },
+            { re: /\bmandato\s+incasso\b/, box: 12 },
+            { re: /\bconto\s+termico\b/, box: 13 },
+            { re: /\baffidamento\b/, box: 13 },
+            { re: /\bvisura\b/, box: 14 },
+            { re: /\bcatastale\b/, box: 14 },
+            { re: /\bbolletta\s+luce\b/, box: 15 },
+            { re: /\bbolletta\s+elettr/, box: 15 },
+            { re: /\benergia\s+elettr/, box: 15 },
+            { re: /\bbolletta\s+gas\b/, box: 16 },
+            { re: /\bcud\b/, box: 17 },
+            // suffissi generici fronte/retro (solo per strip nome, non per match)
+            { re: /\b(fronte|retro)\b/, box: null },
+        ];
+
+        function smartMatchBoxId(fileName) {
+            const n = normalizeFileName(fileName);
+            for (const p of DOC_TYPE_PATTERNS) {
+                if (p.box != null && p.re.test(n)) return p.box;
+            }
+            return null;
+        }
+
+        /**
+         * Estrae il nome cliente dal filename.
+         * Es: "De_Martino_Santina_Dichiarazione_IVA.pdf" → "DE MARTINO SANTINA"
+         * Toglie i pattern tipo-documento e le parole fronte/retro/accettato.
+         */
+        function extractClientNameFromFileName(fileName) {
+            let s = normalizeFileName(fileName);
+            // togli tutti i pattern documento
+            for (const p of DOC_TYPE_PATTERNS) {
+                s = s.replace(p.re, ' ');
+            }
+            // togli parole residue comuni non-nome
+            s = s.replace(/\b(fronte|retro|accettato|firmato|scan|copia|pdf|jpg|jpeg|png|doc|documento|modulo|file)\b/g, ' ');
+            s = s.replace(/\s+/g, ' ').trim();
+            if (!s || s.length < 2) return null;
+            // tutto maiuscolo
+            return s.toUpperCase();
+        }
+
+        /** Compila #archiveClientName se vuoto o se forzato, partendo dai nomi file */
+        function autoFillClientName(files) {
+            const input = document.getElementById('archiveClientName');
+            if (!input) return null;
+
+            // non sovrascrivere se l'utente ha già scritto qualcosa di diverso
+            const current = (input.value || '').trim();
+
+            const candidates = [];
+            for (const f of files) {
+                const name = extractClientNameFromFileName(f.name);
+                if (name) candidates.push(name);
+            }
+            if (!candidates.length) return null;
+
+            // scegli il più frequente (o il più lungo in caso di parità)
+            const freq = {};
+            for (const c of candidates) freq[c] = (freq[c] || 0) + 1;
+            let best = candidates[0];
+            let bestScore = 0;
+            for (const [c, n] of Object.entries(freq)) {
+                const score = n * 1000 + c.length;
+                if (score > bestScore) { bestScore = score; best = c; }
+            }
+
+            if (!current) {
+                input.value = best;
+                if (typeof updateArchivePathPreview === 'function') updateArchivePathPreview();
+                return best;
+            }
+            // se già valorizzato, non toccare
+            return null;
+        }
+
         async function extractUsableFromZip(file) {
             if (typeof JSZip === 'undefined') {
                 throw new Error('Libreria JSZip non caricata. Controlla la connessione internet.');
@@ -4432,7 +4554,6 @@ img.pz{cursor:zoom-in!important}
 
             zip.forEach((relativePath, zipEntry) => {
                 if (zipEntry.dir) return;
-                // Salta cartelle sistema / file nascosti
                 if (relativePath.includes('__MACOSX') || relativePath.split('/').pop().startsWith('.')) return;
 
                 const baseName = relativePath.split('/').pop() || relativePath;
@@ -4452,16 +4573,90 @@ img.pz{cursor:zoom-in!important}
             });
 
             await Promise.all(tasks);
-
-            // Ordina per nome per un comportamento prevedibile
             extracted.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'it', { numeric: true }));
             return extracted;
+        }
+
+        /**
+         * Smistamento intelligente + auto-compilazione nome cliente.
+         * File non riconosciuti → anteprima/assegnazione manuale.
+         */
+        async function smartAssignFromFiles(files) {
+            // 1) Nome cliente automatico (MAIUSCOLO)
+            const filledName = autoFillClientName(files);
+
+            const matched = {};
+            const unmatched = [];
+
+            for (const f of files) {
+                const boxId = smartMatchBoxId(f.name);
+                if (boxId != null) {
+                    if (!matched[boxId]) matched[boxId] = [];
+                    matched[boxId].push(f);
+                } else {
+                    unmatched.push(f);
+                }
+            }
+
+            const matchedIds = Object.keys(matched);
+            for (const id of matchedIds) {
+                processFiles(matched[id], parseInt(id, 10), false);
+            }
+
+            if (matchedIds.length > 0) {
+                const archiveCard = document.getElementById('archive-card');
+                if (archiveCard && !archiveCard.classList.contains('active')) {
+                    archiveCard.classList.add('active');
+                }
+                checkSaveButtonState();
+            }
+
+            if (matchedIds.length > 0) {
+                const lines = matchedIds.map(id => {
+                    const name = (typeof getDocDisplayName === 'function') ? getDocDisplayName(id) : ('Box ' + id);
+                    return '• ' + matched[id].length + ' file → ' + name;
+                });
+                console.log('Smistamento automatico:\n' + lines.join('\n'));
+                if (filledName) console.log('Nome cliente compilato:', filledName);
+            }
+
+            if (unmatched.length === 0) {
+                if (matchedIds.length > 0) {
+                    const tot = matchedIds.reduce((s, id) => s + matched[id].length, 0);
+                    try {
+                        const toast = document.createElement('div');
+                        toast.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#1b5e20;color:#fff;padding:12px 20px;border-radius:8px;z-index:3000;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.25);max-width:90%;text-align:center;';
+                        toast.innerHTML = tot + ' file assegnati automaticamente' +
+                            (filledName ? '<br><span style="font-weight:500;opacity:.95;">Cliente: ' + filledName + '</span>' : '');
+                        document.body.appendChild(toast);
+                        setTimeout(() => toast.remove(), 3200);
+                    } catch (_) {}
+                }
+                return;
+            }
+
+            if (matchedIds.length > 0 && unmatched.length > 0) {
+                alert(
+                    matchedIds.reduce((s, id) => s + matched[id].length, 0) +
+                    ' file assegnati automaticamente' +
+                    (filledName ? ' (cliente: ' + filledName + ')' : '') +
+                    '.\n\n' +
+                    unmatched.length +
+                    ' file non riconosciuti: li vedrai in anteprima per assegnarli manualmente.'
+                );
+            }
+
+            if (unmatched.length === 1) {
+                showQuickAssignDialog(unmatched);
+            } else {
+                await processMasterFromMixedFiles(unmatched);
+            }
         }
 
         async function routeImportedFiles(files) {
             if (!files || !files.length) return;
 
-            // Un solo file ZIP → estrai PDF/immagini e tratta come multi-file
+            // Un solo file ZIP → estrai e smista in modo intelligente
             if (files.length === 1 && isZipFile(files[0])) {
                 try {
                     const extracted = await extractUsableFromZip(files[0]);
@@ -4469,11 +4664,7 @@ img.pz{cursor:zoom-in!important}
                         alert('Nessun PDF o immagine trovato all\'interno dell\'archivio ZIP.\n\nSupportati: PDF, JPG, PNG, WEBP, ecc.');
                         return;
                     }
-                    if (extracted.length === 1) {
-                        showQuickAssignDialog(extracted);
-                    } else {
-                        await processMasterFromMixedFiles(extracted);
-                    }
+                    await smartAssignFromFiles(extracted);
                     return;
                 } catch (err) {
                     console.error('Estrazione ZIP fallita:', err);
@@ -4482,13 +4673,11 @@ img.pz{cursor:zoom-in!important}
                 }
             }
 
-            // Altri formati compressi (RAR, 7z, …) non supportati in-browser senza librerie pesanti
             if (files.length === 1 && isRarOrOtherArchive(files[0])) {
-                alert('Formato archivio non supportato in questa versione.\n\nPer RAR / 7z / tar: estrai prima i file sul computer e poi importa PDF o immagini, oppure crea uno ZIP.');
+                alert('Formato archivio non supportato in questa versione.\n\nPer RAR / 7z / tar: estrai prima i file sul computer e crea uno ZIP, oppure importa i singoli file.');
                 return;
             }
 
-            // Un solo PDF multi-pagina → smistamento con anteprima
             if (files.length === 1 && isPdfFile(files[0])) {
                 try {
                     const buf = await files[0].arrayBuffer();
@@ -4502,23 +4691,28 @@ img.pz{cursor:zoom-in!important}
                 }
             }
 
-            // Due o più file (foto e/o PDF) → sempre anteprima + smistamento pagine
-            // (prima: solo se hasImages||allPdf e MIME corretto → a volte saltava alla dialog Anagrafica)
             const usable = files.filter(f => isPdfFile(f) || isImageFile(f));
             if (files.length >= 2 && usable.length >= 1) {
+                const list = usable.length === files.length ? files : usable;
+                const recognized = list.filter(f => smartMatchBoxId(f.name) != null).length;
+                if (recognized >= Math.ceil(list.length / 2)) {
+                    try {
+                        await smartAssignFromFiles(list);
+                        return;
+                    } catch (err) {
+                        console.error('Smart assign fallito, fallback anteprima:', err);
+                    }
+                }
                 try {
-                    // Usa tutti i file utilizzabili; se qualcuno non è img/pdf viene ignorato in processMasterFromMixedFiles
-                    await processMasterFromMixedFiles(usable.length === files.length ? files : usable);
+                    await processMasterFromMixedFiles(list);
                     return;
                 } catch (err) {
                     console.error('Anteprima multi-file non riuscita:', err);
                     alert('Errore anteprima file: ' + (err && err.message ? err.message : err));
-                    // Non aprire la dialog rapida dopo un errore: evita confusione con "Anagrafica"
                     return;
                 }
             }
 
-            // Singolo file (immagine o PDF 1 pagina) → scegli box
             showQuickAssignDialog(files);
         }
 
