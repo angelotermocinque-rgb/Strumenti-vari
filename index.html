@@ -3370,7 +3370,8 @@ img.pz{cursor:zoom-in!important}
                 const isMultiPreventivo = (parseInt(boxId, 10) === 2 && clientDocs[boxId].length > 1);
                 if (isMultiPreventivo) return;
                 const hasPreviewable = clientDocs[boxId].some(
-                    f => f.type.startsWith('image/') || f.type === 'application/pdf'
+                    f => (typeof isImageFile === 'function' ? isImageFile(f) : (f.type && f.type.startsWith('image/'))) ||
+                         (typeof isPdfFile === 'function' ? isPdfFile(f) : f.type === 'application/pdf')
                 );
                 if (hasPreviewable) {
                     setTimeout(() => openReorderModal(boxId), 180);
@@ -3523,7 +3524,10 @@ img.pz{cursor:zoom-in!important}
 
             for (let file of files) {
                 const arrayBuffer = await file.arrayBuffer();
-                if (file.type === 'application/pdf') {
+                // Usa isPdfFile/isImageFile (estensione) oltre al MIME: i file da ZIP spesso hanno type vuoto
+                const asPdf = (typeof isPdfFile === 'function') ? isPdfFile(file) : (file.type === 'application/pdf');
+                const asImg = (typeof isImageFile === 'function') ? isImageFile(file) : (file.type && file.type.startsWith('image/'));
+                if (asPdf) {
                     try {
                         if (compress) {
                             const uint8 = new Uint8Array(arrayBuffer);
@@ -3543,14 +3547,22 @@ img.pz{cursor:zoom-in!important}
                     } catch (err) {
                         console.error("Errore caricamento PDF:", err);
                     }
-                } else if (file.type.startsWith('image/')) {
+                } else if (asImg) {
                     try {
                         let embeddedImage;
-                        if (compress || file.type.includes('png')) {
+                        const t = (file.type || '').toLowerCase();
+                        const n = (file.name || '').toLowerCase();
+                        const isPng = t.includes('png') || /\.png$/i.test(n);
+                        if (compress || isPng) {
                             const jpegBytes = await imageToCompressedJpegBytes(arrayBuffer, compress ? 0.72 : 0.92);
                             embeddedImage = await pdfDoc.embedJpg(jpegBytes);
                         } else {
-                            embeddedImage = await pdfDoc.embedJpg(arrayBuffer);
+                            try {
+                                embeddedImage = await pdfDoc.embedJpg(arrayBuffer);
+                            } catch (_) {
+                                const jpegBytes = await imageToCompressedJpegBytes(arrayBuffer, 0.92);
+                                embeddedImage = await pdfDoc.embedJpg(jpegBytes);
+                            }
                         }
                         const page = pdfDoc.addPage([embeddedImage.width, embeddedImage.height]);
                         page.drawImage(embeddedImage, {
@@ -3987,7 +3999,11 @@ img.pz{cursor:zoom-in!important}
                 const arrayBuffer = await file.arrayBuffer();
                 const safeBuffer = arrayBuffer.slice(0);
 
-                if (file.type === 'application/pdf') {
+                // MIME da ZIP spesso vuoto → usa anche estensione (isPdfFile / isImageFile)
+                const asPdf = (typeof isPdfFile === 'function') ? isPdfFile(file) : (file.type === 'application/pdf');
+                const asImg = (typeof isImageFile === 'function') ? isImageFile(file) : (file.type && file.type.startsWith('image/'));
+
+                if (asPdf) {
                     try {
                         // Copia separata solo per l'anteprima pdf.js (può transferire/detachare)
                         const forPreview = safeBuffer.slice(0);
@@ -4013,8 +4029,9 @@ img.pz{cursor:zoom-in!important}
                     } catch (e) {
                         console.error(e);
                     }
-                } else if (file.type.startsWith('image/')) {
-                    const blob = new Blob([safeBuffer], { type: file.type });
+                } else if (asImg) {
+                    const mime = (file.type && file.type.startsWith('image/')) ? file.type : guessMimeFromName(file.name);
+                    const blob = new Blob([safeBuffer], { type: mime });
                     const dataUrl = await new Promise(res => {
                         const r = new FileReader();
                         r.onload = () => res(r.result);
@@ -4026,7 +4043,7 @@ img.pz{cursor:zoom-in!important}
                         rotation: 0,
                         sourceType: 'image',
                         imageBuffer: safeBuffer.slice(0),
-                        imageType: file.type
+                        imageType: mime
                     });
                 }
             }
@@ -4413,8 +4430,20 @@ img.pz{cursor:zoom-in!important}
             const t = (f.type || '').toLowerCase();
             const n = (f.name || '').toLowerCase();
             if (t.startsWith('image/')) return true;
-            // MIME assente (frequente su mobile / drag&drop): usa estensione
+            // MIME assente (frequente su mobile / drag&drop / ZIP): usa estensione
             return /\.(jpe?g|png|webp|bmp|gif|heic|heif|tiff?)$/i.test(n);
+        }
+
+        function guessMimeFromName(name) {
+            const n = (name || '').toLowerCase();
+            if (/\.pdf$/i.test(n)) return 'application/pdf';
+            if (/\.png$/i.test(n)) return 'image/png';
+            if (/\.webp$/i.test(n)) return 'image/webp';
+            if (/\.gif$/i.test(n)) return 'image/gif';
+            if (/\.bmp$/i.test(n)) return 'image/bmp';
+            if (/\.tiff?$/i.test(n)) return 'image/tiff';
+            if (/\.(jpe?g)$/i.test(n)) return 'image/jpeg';
+            return '';
         }
 
         function isZipFile(f) {
@@ -4434,7 +4463,6 @@ img.pz{cursor:zoom-in!important}
             return /\.(rar|7z|tar|gz|tgz|bz2|xz)$/i.test(n);
         }
 
-        /** Normalizza nome file: minuscolo, _ → spazio, senza accenti, senza estensione */
         function normalizeFileName(name) {
             if (!name) return '';
             let s = name.toLowerCase();
@@ -4445,15 +4473,9 @@ img.pz{cursor:zoom-in!important}
             return s;
         }
 
-        /**
-         * Pattern tipi documento. Ordine: più specifici prima.
-         * box 19 = Documento di reddito (casella dedicata, NON Dichiarazione dei redditi)
-         */
         const DOC_TYPE_PATTERNS = [
-            // Documento di reddito → box 19 dedicato
             { re: /\bdocumento\s+di\s+reddito\b/, box: 19 },
             { re: /\bdocumenti?\s+reddito\b/, box: 19 },
-            // Dichiarazione dei redditi (730/unico) resta box 11
             { re: /\bdichiarazione\s+(dei\s+)?redditi?\b/, box: 11 },
             { re: /\bmodello\s+730\b/, box: 11 },
             { re: /\bmodello\s+unico\b/, box: 11 },
@@ -4473,7 +4495,6 @@ img.pz{cursor:zoom-in!important}
             { re: /\brichiesta\s+dati\b/, box: 7 },
             { re: /\brichiesta\s+finanzi/, box: 7 },
             { re: /\bfinanziamento\b/, box: 7 },
-            // anagrafica prima di privacy nelle regole (stesso box 1, ma priorità ordine file)
             { re: /\banagrafica\b/, box: 1 },
             { re: /\bprivacy\b/, box: 1 },
             { re: /\binformativa\b/, box: 1 },
@@ -4509,19 +4530,11 @@ img.pz{cursor:zoom-in!important}
             return null;
         }
 
-        /**
-         * Punteggio ordine file nello stesso box:
-         * - anagrafica prima di privacy/informativa/consensi
-         * - fronte prima di retro
-         * - poi ordine alfabetico
-         */
         function fileOrderScore(fileName) {
             const n = normalizeFileName(fileName);
             let score = 1000;
-            // anagrafica (più basso = prima)
             if (/\banagrafica\b/.test(n)) score -= 200;
             if (/\bprivacy\b/.test(n) || /\binformativa\b/.test(n) || /\bconsensi?\b/.test(n)) score += 50;
-            // fronte prima di retro
             if (/\bfronte\b/.test(n)) score -= 100;
             if (/\bretro\b/.test(n)) score += 100;
             return score;
@@ -4585,8 +4598,13 @@ img.pz{cursor:zoom-in!important}
                 const baseName = relativePath.split('/').pop() || relativePath;
                 tasks.push(
                     zipEntry.async('blob').then(blob => {
+                        // IMPORTANTE: imposta sempre un MIME corretto dall'estensione
+                        // (i blob da JSZip hanno spesso type vuoto → altrimenti anteprima/salvataggio falliscono)
+                        const mime = (blob.type && blob.type !== 'application/octet-stream')
+                            ? blob.type
+                            : guessMimeFromName(baseName);
                         const fakeFile = new File([blob], baseName, {
-                            type: blob.type || '',
+                            type: mime || guessMimeFromName(baseName),
                             lastModified: Date.now()
                         });
                         if (isPdfFile(fakeFile) || isImageFile(fakeFile)) {
@@ -4618,7 +4636,6 @@ img.pz{cursor:zoom-in!important}
                 }
             }
 
-            // Ordina file in ogni box: anagrafica→privacy, fronte→retro
             const matchedIds = Object.keys(matched);
             for (const id of matchedIds) {
                 const sorted = sortFilesSmart(matched[id]);
